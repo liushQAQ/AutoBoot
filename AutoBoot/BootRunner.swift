@@ -103,6 +103,17 @@ final class BootRunner: NSObject, PKPushRegistryDelegate {
     /// 拉起指定 bundle id 的 App。优先 SpringBoardServices（AutoRun 同款路径），
     /// 失败再退回 LSApplicationWorkspace 的私有 selector。
     private func open(bundleID: String) -> Bool {
+        // 方式 0（iOS 15+ 正路）：LSApplicationWorkspace
+        //   openApplicationWithBundleIdentifier:usingConfiguration:completionHandler:
+        //   iOS 16.3 实测该 selector 存在；旧的 openApplicationWithBundleID: 返回 false、SBS 老函数 rc=7
+        let invoked = ABLaunchApp(bundleID) { ok, err in
+            BootConfig.log("LS16 open \(bundleID) success=\(ok) err=\(err ?? "-")")
+        }
+        if invoked {
+            BootConfig.log("LS16 open \(bundleID) invoked")
+            return true
+        }
+
         // 方式 A：SBSLaunchApplicationWithIdentifier(bundleID, suspended=0)  返回 0 即成功
         if let h = dlopen("/System/Library/PrivateFrameworks/SpringBoardServices.framework/SpringBoardServices", RTLD_NOW | RTLD_GLOBAL) {
             if let sym = dlsym(h, "SBSLaunchApplicationWithIdentifier") {

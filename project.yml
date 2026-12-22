@@ -1,0 +1,50 @@
+name: AutoBoot
+options:
+  bundleIdPrefix: com.liush
+  deploymentTarget:
+    iOS: "15.0"
+  createIntermediateGroups: true
+settings:
+  base:
+    SWIFT_VERSION: 5.0
+    IPHONEOS_DEPLOYMENT_TARGET: "15.0"
+    TARGETED_DEVICE_FAMILY: "1,2"
+    CODE_SIGN_STYLE: Manual
+    CODE_SIGNING_ALLOWED: NO
+    CODE_SIGN_IDENTITY: ""
+    SKIP_INSTALL: NO
+    CLANG_ENABLE_MODULES: YES
+    SWIFT_OBJC_BRIDGING_HEADER: ""
+targets:
+  AutoBoot:
+    type: application
+    platform: iOS
+    sources:
+      - path: AutoBoot
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.liush.autoboot
+        INFOPLIST_FILE: AutoBoot/Info.plist
+        PRODUCT_NAME: AutoBoot
+        CODE_SIGN_ENTITLEMENTS: entitlements.plist
+        GENERATE_INFOPLIST_FILE: NO
+  AutoBootWidget:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: AutoBootWidget
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.liush.autoboot.widget
+        INFOPLIST_FILE: AutoBootWidget/Info.plist
+        PRODUCT_NAME: AutoBootWidget
+        CODE_SIGN_ENTITLEMENTS: entitlements.plist
+        GENERATE_INFOPLIST_FILE: NO
+    dependencies:
+      - target: AutoBoot
+schemes:
+  AutoBoot:
+    build:
+      targets:
+        AutoBoot: [build, run, test, profile, analyze, archive]
+        AutoBootWidget: [build, run, test, profile, analyze, archive]

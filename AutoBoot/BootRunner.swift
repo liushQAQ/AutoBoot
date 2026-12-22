@@ -126,7 +126,9 @@ final class BootRunner: NSObject, PKPushRegistryDelegate {
             BootConfig.log("defaultWorkspace 不可用")
             return false
         }
-        let ws = wsUnmanaged.takeRetainedValue() as AnyObject
+        // defaultWorkspace 返回 autoreleased 单例，必须 takeUnretainedValue，
+        // 用 takeRetainedValue 会多 release 一次 → 悬垂指针 → objc_retain SIGSEGV（0.1.1 实测崩溃）
+        let ws = wsUnmanaged.takeUnretainedValue() as AnyObject
         let wsc = object_getClass(ws)
 
         // 诊断：把类里 open/launch 相关 selector 记进日志，便于排查

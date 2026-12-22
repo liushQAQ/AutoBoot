@@ -23,13 +23,13 @@ final class BootRunner: NSObject, PKPushRegistryDelegate {
         // 路径 1：VoIP（iOS 重启后系统重新拉起带 legacyvoip 权限的 App）
         let reg = PKPushRegistry(queue: .main)
         reg.delegate = self
-        reg.desiredPushTypes = [.voip]
+        reg.desiredPushTypes = [.voIP]
         voipRegistry = reg
         BootConfig.log("VOIP registry ready")
 
         // 路径 2：Hotspot Helper（重启后由系统拉起并回调）
         NEHotspotHelper.register(options: [:], queue: .main) { command in
-            BootConfig.log("HOTSPOT command=\(command.command.rawValue)")
+            BootConfig.log("HOTSPOT command=\(command.commandType.rawValue)")
             command.setConfirmed(true)
             BootRunner.shared.trigger(reason: "hotspot")
         }

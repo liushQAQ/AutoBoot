@@ -7,7 +7,8 @@ on:
 
 jobs:
   build:
-    runs-on: macos-13
+    runs-on: macos-15
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
 
@@ -15,14 +16,8 @@ jobs:
         run: |
           set -e
           brew install xcodegen
-          if ! command -v ldid >/dev/null 2>&1; then
-            ARCH=$(uname -m)
-            if [ "$ARCH" = "arm64" ]; then LDID=ldid_macosx_arm64; else LDID=ldid_macosx_x86_64; fi
-            curl -fsSL -o /usr/local/bin/ldid "https://github.com/ProcursusTeam/ldid/releases/download/v2.1.5-procursus8/$LDID"
-            chmod +x /usr/local/bin/ldid
-          fi
+          brew install ldid
           xcodegen --version
-          ldid 2>&1 | head -3 || true
 
       - name: Generate Xcode project
         run: xcodegen generate

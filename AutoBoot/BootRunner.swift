@@ -30,7 +30,6 @@ final class BootRunner: NSObject, PKPushRegistryDelegate {
         // 路径 2：Hotspot Helper（重启后由系统拉起并回调）
         NEHotspotHelper.register(options: [:], queue: .main) { command in
             BootConfig.log("HOTSPOT command=\(command.commandType.rawValue)")
-            command.setConfirmed(true)
             BootRunner.shared.trigger(reason: "hotspot")
         }
         BootConfig.log("HOTSPOT helper registered")

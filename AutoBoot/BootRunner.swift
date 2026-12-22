@@ -102,30 +102,83 @@ final class BootRunner: NSObject, PKPushRegistryDelegate {
 
     /// 拉起指定 bundle id 的 App。优先 SpringBoardServices（AutoRun 同款路径），
     /// 失败再退回 LSApplicationWorkspace 的私有 selector。
+    private typealias SBSLaunchURLFn = @convention(c) (NSString, NSURL?, NSDictionary?, NSDictionary?, Bool) -> Int32
+    private typealias SBSLaunchOptsFn = @convention(c) (NSString, NSDictionary?, Bool) -> Int32
+    private typealias SBSLaunchLegacyFn = @convention(c) (NSString, UInt8) -> Int32
+    private typealias SBSLaunchWithURLLegacyFn = @convention(c) (NSString, NSURL?, NSDictionary?, Bool) -> Int32
+
+    /// 通过 uiopen（uikittools，越狱环境）拉起：popen + 退出码判定
+    private func openViaUIopen(_ bundleID: String) -> Bool {
+        let paths = ["/var/jb/usr/bin/uiopen", "/usr/bin/uiopen", "/var/jb/usr/bin/open", "/usr/bin/open"]
+        var found: String? = nil
+        for p in paths where FileManager.default.isExecutableFile(atPath: p) { found = p; break }
+        guard let bin = found else {
+            BootConfig.log("UIOpen not found")
+            return false
+        }
+        let cmd = "\(bin) \(bundleID) 2>&1"
+        guard let fp = popen(cmd, "r") else {
+            BootConfig.log("UIOpen popen FAIL")
+            return false
+        }
+        var buf = [CChar](repeating: 0, count: 512)
+        var text = ""
+        while fgets(&buf, 512, fp) != nil { text += String(cString: buf) }
+        let st = pclose(fp)
+        let code = (st >> 8) & 0xff
+        BootConfig.log("UIOpen \(bundleID) rc=\(code) out=\(text.trimmingCharacters(in: .whitespacesAndNewlines))")
+        return code == 0
+    }
+
     private func open(bundleID: String) -> Bool {
-        // 方式 0（iOS 15+ 正路）：LSApplicationWorkspace
+        // 方式 1（首选，与 AutoRun 同族）：SpringBoardServices 带 launch options 的 SBSLaunch*
+        //   iOS 16.3 实测 SBSLaunchApplicationWithIdentifier 老函数 rc=7，必须走带 options/URL 的版本
+        if let h = dlopen("/System/Library/PrivateFrameworks/SpringBoardServices.framework/SpringBoardServices", RTLD_NOW | RTLD_GLOBAL) {
+            if let sym = dlsym(h, "SBSLaunchApplicationWithIdentifierAndURLAndLaunchOptions") {
+                let fn = unsafeBitCast(sym, to: SBSLaunchURLFn.self)
+                let rc = fn(bundleID as NSString, nil, nil, nil, false)
+                BootConfig.log("SBS5Launch \(bundleID) rc=\(rc)")
+                if rc == 0 { return true }
+            } else {
+                BootConfig.log("SBS5Launch symbol missing")
+            }
+            if let sym = dlsym(h, "SBSLaunchApplicationWithIdentifierAndLaunchOptions") {
+                let fn = unsafeBitCast(sym, to: SBSLaunchOptsFn.self)
+                let rc = fn(bundleID as NSString, nil, false)
+                BootConfig.log("SBSOptsLaunch \(bundleID) rc=\(rc)")
+                if rc == 0 { return true }
+            } else {
+                BootConfig.log("SBSOptsLaunch symbol missing")
+            }
+            if let sym = dlsym(h, "SBSLaunchApplicationWithIdentifierAndURLAndLaunchOptions") {
+                // 再试一次，options 带空字典（个别系统版本对 nil options 敏感）
+                let fn = unsafeBitCast(sym, to: SBSLaunchURLFn.self)
+                let empty = NSDictionary()
+                let rc = fn(bundleID as NSString, nil, empty, empty, false)
+                BootConfig.log("SBS5Launch(dict) \(bundleID) rc=\(rc)")
+                if rc == 0 { return true }
+            }
+            if let sym = dlsym(h, "SBSLaunchApplicationWithIdentifier") {
+                let fn = unsafeBitCast(sym, to: SBSLaunchLegacyFn.self)
+                let rc = fn(bundleID as NSString, 0)
+                BootConfig.log("SBSLaunch legacy \(bundleID) rc=\(rc)")
+                if rc == 0 { return true }
+            }
+        } else {
+            BootConfig.log("SBS dlopen FAIL")
+        }
+
+        // 方式 2：uiopen 命令行（越狱环境可用，重启未越狱时不存在）
+        if openViaUIopen(bundleID) { return true }
+
+        // 方式 3（iOS 15+）：LSApplicationWorkspace
         //   openApplicationWithBundleIdentifier:usingConfiguration:completionHandler:
-        //   iOS 16.3 实测该 selector 存在；旧的 openApplicationWithBundleID: 返回 false、SBS 老函数 rc=7
         let invoked = ABLaunchApp(bundleID) { ok, err in
             BootConfig.log("LS16 open \(bundleID) success=\(ok) err=\(err ?? "-")")
         }
         if invoked {
             BootConfig.log("LS16 open \(bundleID) invoked")
             return true
-        }
-
-        // 方式 A：SBSLaunchApplicationWithIdentifier(bundleID, suspended=0)  返回 0 即成功
-        if let h = dlopen("/System/Library/PrivateFrameworks/SpringBoardServices.framework/SpringBoardServices", RTLD_NOW | RTLD_GLOBAL) {
-            if let sym = dlsym(h, "SBSLaunchApplicationWithIdentifier") {
-                let fn = unsafeBitCast(sym, to: SBSLaunchFn.self)
-                let rc = fn(bundleID as NSString, 0)
-                BootConfig.log("SBSLaunch \(bundleID) rc=\(rc)")
-                if rc == 0 { return true }
-            } else {
-                BootConfig.log("SBSLaunch symbol missing")
-            }
-        } else {
-            BootConfig.log("SBS dlopen FAIL")
         }
 
         // 方式 B：LSApplicationWorkspace 私有方法

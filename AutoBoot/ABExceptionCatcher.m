@@ -49,3 +49,34 @@ BOOL ABLaunchApp(NSString *bundleID, void (^onResult)(BOOL, NSString *)) {
         return NO;
     }
 }
+
+int ABRunUIopen(NSString *bundleID, NSString **outText) {
+    @try {
+        NSArray<NSString *> *paths = @[
+            @"/var/jb/usr/bin/uiopen", @"/usr/bin/uiopen",
+            @"/var/jb/usr/bin/open", @"/usr/bin/open"
+        ];
+        NSString *bin = nil;
+        for (NSString *p in paths) {
+            if ([[NSFileManager defaultManager] isExecutableFileAtPath:p]) { bin = p; break; }
+        }
+        if (!bin) return -1;
+
+        NSString *cmd = [NSString stringWithFormat:@"%@ %@ 2>&1", bin, bundleID];
+        FILE *fp = popen(cmd.UTF8String, "r");
+        if (!fp) return -2;
+        char buf[512];
+        NSMutableString *text = [NSMutableString string];
+        while (fgets(buf, sizeof(buf), fp) != NULL) {
+            NSString *chunk = [NSString stringWithUTF8String:buf];
+            if (chunk) [text appendString:chunk];
+        }
+        int st = pclose(fp);
+        int code = (st >> 8) & 0xff;
+        if (outText) *outText = text;
+        return code;
+    } @catch (NSException *e) {
+        if (outText) *outText = [NSString stringWithFormat:@"EXC %@ %@", e.name, e.reason];
+        return -3;
+    }
+}

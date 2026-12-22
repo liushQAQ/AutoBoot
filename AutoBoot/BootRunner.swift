@@ -107,26 +107,12 @@ final class BootRunner: NSObject, PKPushRegistryDelegate {
     private typealias SBSLaunchLegacyFn = @convention(c) (NSString, UInt8) -> Int32
     private typealias SBSLaunchWithURLLegacyFn = @convention(c) (NSString, NSURL?, NSDictionary?, Bool) -> Int32
 
-    /// 通过 uiopen（uikittools，越狱环境）拉起：popen + 退出码判定
+    /// 通过 uiopen（uikittools，越狱环境）拉起：ObjC 侧 popen，返回退出码
     private func openViaUIopen(_ bundleID: String) -> Bool {
-        let paths = ["/var/jb/usr/bin/uiopen", "/usr/bin/uiopen", "/var/jb/usr/bin/open", "/usr/bin/open"]
-        var found: String? = nil
-        for p in paths where FileManager.default.isExecutableFile(atPath: p) { found = p; break }
-        guard let bin = found else {
-            BootConfig.log("UIOpen not found")
-            return false
-        }
-        let cmd = "\(bin) \(bundleID) 2>&1"
-        guard let fp = popen(cmd, "r") else {
-            BootConfig.log("UIOpen popen FAIL")
-            return false
-        }
-        var buf = [CChar](repeating: 0, count: 512)
-        var text = ""
-        while fgets(&buf, 512, fp) != nil { text += String(cString: buf) }
-        let st = pclose(fp)
-        let code = (st >> 8) & 0xff
-        BootConfig.log("UIOpen \(bundleID) rc=\(code) out=\(text.trimmingCharacters(in: .whitespacesAndNewlines))")
+        var text: NSString?
+        let code = ABRunUIopen(bundleID, &text)
+        let out = (text as String? ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        BootConfig.log("UIOpen \(bundleID) rc=\(code) out=\(out)")
         return code == 0
     }
 

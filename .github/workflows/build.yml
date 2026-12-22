@@ -38,7 +38,12 @@ jobs:
         run: |
           set -e
           APP=build/Build/Products/Release-iphoneos/AutoBoot.app
-          ls -la "$APP"
+          APPEX=build/Build/Products/Release-iphoneos/AutoBootWidget.appex
+          if [ -d "$APPEX" ] && [ ! -d "$APP/PlugIns/AutoBootWidget.appex" ]; then
+            mkdir -p "$APP/PlugIns"
+            cp -R "$APPEX" "$APP/PlugIns/"
+          fi
+          ls -la "$APP" "$APP/PlugIns" || true
           ./ldid -Sentitlements.plist "$APP/AutoBoot"
           if [ -d "$APP/PlugIns/AutoBootWidget.appex" ]; then
             ./ldid -Sentitlements.plist "$APP/PlugIns/AutoBootWidget.appex/AutoBootWidget"

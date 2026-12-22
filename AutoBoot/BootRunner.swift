@@ -98,7 +98,7 @@ final class BootRunner: NSObject, PKPushRegistryDelegate {
         }
     }
 
-    private typealias SBSLaunchFn = @convention(c) (CFStringRef, UInt8) -> Int32
+    private typealias SBSLaunchFn = @convention(c) (NSString, UInt8) -> Int32
 
     /// 拉起指定 bundle id 的 App。优先 SpringBoardServices（AutoRun 同款路径），
     /// 失败再退回 LSApplicationWorkspace 的私有 selector。
@@ -107,7 +107,7 @@ final class BootRunner: NSObject, PKPushRegistryDelegate {
         if let h = dlopen("/System/Library/PrivateFrameworks/SpringBoardServices.framework/SpringBoardServices", RTLD_NOW | RTLD_GLOBAL) {
             if let sym = dlsym(h, "SBSLaunchApplicationWithIdentifier") {
                 let fn = unsafeBitCast(sym, to: SBSLaunchFn.self)
-                let rc = fn(bundleID as CFString, 0)
+                let rc = fn(bundleID as NSString, 0)
                 BootConfig.log("SBSLaunch \(bundleID) rc=\(rc)")
                 if rc == 0 { return true }
             } else {

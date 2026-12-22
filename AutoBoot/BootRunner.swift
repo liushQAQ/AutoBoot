@@ -1,4 +1,5 @@
 import Foundation
+import Darwin
 import UIKit
 import NetworkExtension
 import PushKit
@@ -97,8 +98,26 @@ final class BootRunner: NSObject, PKPushRegistryDelegate {
         }
     }
 
-    /// 通过 LaunchServices 私有类按 bundle id 拉起 App（需 springboard.launchapplications 权限）
+    private typealias SBSLaunchFn = @convention(c) (CFStringRef, UInt8) -> Int32
+
+    /// 拉起指定 bundle id 的 App。优先 SpringBoardServices（AutoRun 同款路径），
+    /// 失败再退回 LSApplicationWorkspace 的私有 selector。
     private func open(bundleID: String) -> Bool {
+        // 方式 A：SBSLaunchApplicationWithIdentifier(bundleID, suspended=0)  返回 0 即成功
+        if let h = dlopen("/System/Library/PrivateFrameworks/SpringBoardServices.framework/SpringBoardServices", RTLD_NOW | RTLD_GLOBAL) {
+            if let sym = dlsym(h, "SBSLaunchApplicationWithIdentifier") {
+                let fn = unsafeBitCast(sym, to: SBSLaunchFn.self)
+                let rc = fn(bundleID as CFString, 0)
+                BootConfig.log("SBSLaunch \(bundleID) rc=\(rc)")
+                if rc == 0 { return true }
+            } else {
+                BootConfig.log("SBSLaunch symbol missing")
+            }
+        } else {
+            BootConfig.log("SBS dlopen FAIL")
+        }
+
+        // 方式 B：LSApplicationWorkspace 私有方法
         guard let cls = NSClassFromString("LSApplicationWorkspace") as? NSObject.Type else {
             BootConfig.log("LSApplicationWorkspace 不可用")
             return false
@@ -108,15 +127,42 @@ final class BootRunner: NSObject, PKPushRegistryDelegate {
             return false
         }
         let ws = wsUnmanaged.takeRetainedValue() as AnyObject
-        let sel = NSSelectorFromString("openApplication(withBundleID:)")
-        guard let wsc = object_getClass(ws), class_getInstanceMethod(wsc, sel) != nil else {
-            BootConfig.log("openApplication(withBundleID:) 不可用")
-            return false
+        let wsc = object_getClass(ws)
+
+        // 诊断：把类里 open/launch 相关 selector 记进日志，便于排查
+        var names: [String] = []
+        var count: UInt32 = 0
+        if let methods = class_copyMethodList(wsc, &count) {
+            for i in 0..<Int(count) {
+                let n = NSStringFromSelector(method_getName(methods[i]))
+                if n.lowercased().contains("open") || n.lowercased().contains("launch") { names.append(n) }
+            }
+            free(methods)
         }
-        let imp = class_getMethodImplementation(wsc, sel)
-        typealias Fn = @convention(c) (AnyObject, Selector, NSString) -> Bool
-        let fn = unsafeBitCast(imp, to: Fn.self)
-        return fn(ws, sel, bundleID as NSString)
+        BootConfig.log("LS selectors: \(names.joined(separator: ","))")
+
+        let selOpen = NSSelectorFromString("openApplicationWithBundleID:")
+        if class_getInstanceMethod(wsc, selOpen) != nil {
+            let imp = class_getMethodImplementation(wsc, selOpen)
+            typealias Fn = @convention(c) (AnyObject, Selector, NSString) -> Bool
+            let fn = unsafeBitCast(imp, to: Fn.self)
+            let ok = fn(ws, selOpen, bundleID as NSString)
+            BootConfig.log("LS openApplication \(bundleID) -> \(ok)")
+            if ok { return true }
+        }
+
+        let selLaunch = NSSelectorFromString("launchApplication:suspended:error:")
+        if class_getInstanceMethod(wsc, selLaunch) != nil {
+            let imp = class_getMethodImplementation(wsc, selLaunch)
+            typealias Fn2 = @convention(c) (AnyObject, Selector, NSString, Bool, UnsafeMutablePointer<AnyObject?>?) -> Bool
+            let fn2 = unsafeBitCast(imp, to: Fn2.self)
+            var err: AnyObject?
+            let ok = fn2(ws, selLaunch, bundleID as NSString, false, &err)
+            BootConfig.log("LS launchApplication \(bundleID) -> \(ok) err=\(String(describing: err))")
+            return ok
+        }
+        BootConfig.log("LS 无可用 launch selector")
+        return false
     }
 
     // MARK: - PKPushRegistryDelegate

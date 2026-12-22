@@ -20,22 +20,37 @@ final class BootRunner: NSObject, PKPushRegistryDelegate {
     func start() {
         BootConfig.log("START uptime=\(Int(ProcessInfo.processInfo.systemUptime))s")
 
-        // 路径 1：VoIP（iOS 重启后系统重新拉起带 legacyvoip 权限的 App）
-        let reg = PKPushRegistry(queue: .main)
-        reg.delegate = self
-        reg.desiredPushTypes = [.voIP]
-        voipRegistry = reg
-        BootConfig.log("VOIP registry ready")
-
-        // 路径 2：Hotspot Helper（重启后由系统拉起并回调）
-        NEHotspotHelper.register(options: [:], queue: .main) { command in
-            BootConfig.log("HOTSPOT command=\(command.commandType.rawValue)")
-            BootRunner.shared.trigger(reason: "hotspot")
+        // 关键修复：PushKit/HotspotHelper 的注册可能抛 NSException（缺 aps-environment 时
+        // -[PKPushRegistry setDesiredPushTypes:] 直接抛 → Swift std::terminate → SIGABRT）。
+        // 这里延迟到首帧之后、并全部用 ABTryObjC 包住，任何一路失败都不能拖死主进程。
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
+            self?.registerPushAndHotspot()
         }
-        BootConfig.log("HOTSPOT helper registered")
+        BootConfig.log("VOIP/HOTSPOT scheduled")
 
         // 路径 3：App 进入前台（含被 widget/URL 打开、用户手动打开）
         trigger(reason: "launch")
+    }
+
+    private func registerPushAndHotspot() {
+        // 路径 1：VoIP（需 aps-environment 权限；失败只记日志，不崩）
+        let voipOK = ABTryObjC { [weak self] in
+            guard let self = self else { return }
+            let reg = PKPushRegistry(queue: .main)
+            reg.delegate = self
+            reg.desiredPushTypes = [.voIP]
+            self.voipRegistry = reg
+        }
+        BootConfig.log("VOIP registry \(voipOK ? "ready" : "EXC")")
+
+        // 路径 2：Hotspot Helper（重启后由系统拉起并回调）
+        let hotspotOK = ABTryObjC { [weak self] in
+            NEHotspotHelper.register(options: [:], queue: .main) { command in
+                BootConfig.log("HOTSPOT command=\(command.commandType.rawValue)")
+                self?.trigger(reason: "hotspot")
+            }
+        }
+        BootConfig.log("HOTSPOT helper \(hotspotOK ? "registered" : "EXC")")
     }
 
     func trigger(reason: String, force: Bool = false) {
